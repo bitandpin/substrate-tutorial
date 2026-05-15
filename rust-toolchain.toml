@@ -1,0 +1,7 @@
+# Pinned to the toolchain polkadot-sdk stable2603 was built and tested against.
+# See https://github.com/paritytech/polkadot-sdk/releases (polkadot-stable2603).
+[toolchain]
+channel = "1.93.0"
+components = ["cargo", "clippy", "rust-src", "rust-std", "rustc", "rustfmt"]
+targets = ["wasm32v1-none"]
+profile = "minimal"
