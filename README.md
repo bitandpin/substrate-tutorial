@@ -1,8 +1,9 @@
 # Substrate Tutorial
 
-A minimal Substrate-based solochain using AURA for block production and GRANDPA
-for finality. Built against the [polkadot-sdk](https://github.com/paritytech/polkadot-sdk)
-`stable2603` branch.
+A minimal Substrate-based solochain with BABE block production and GRANDPA
+finality. Validator session keys rotate through `pallet-session` at epoch
+boundaries. Built against the
+[polkadot-sdk](https://github.com/paritytech/polkadot-sdk) `stable2603` branch.
 
 ## Toolchain
 
@@ -42,15 +43,48 @@ Use the `local` chain spec on both nodes (Alice + Bob as authorities):
 
 ## Chain parameters
 
-| Property              | Value                       |
-| --------------------- | --------------------------- |
-| Block time            | 6 s (AURA)                  |
-| Finality              | GRANDPA                     |
-| Token symbol          | UNIT (12 decimals)          |
-| Existential deposit   | 1 mUNIT                     |
-| SS58 prefix           | 42                          |
-| Spec / impl version   | `100` / `1`                 |
+| Property              | Value                                  |
+| --------------------- | -------------------------------------- |
+| Block production      | BABE (`PrimaryAndSecondaryPlainSlots`) |
+| Finality              | GRANDPA                                |
+| Block / slot time     | 6 s                                    |
+| Epoch length          | 100 slots (≈ 10 min)                   |
+| Primary slot prob.    | 1/4                                    |
+| Token symbol          | UNIT (12 decimals)                     |
+| Existential deposit   | 1 mUNIT                                |
+| SS58 prefix           | 42                                     |
+| Spec / impl version   | `101` / `1`                            |
 
 ## Pallets
 
-`System`, `Timestamp`, `Aura`, `Grandpa`, `Balances`, `TransactionPayment`.
+8 pallets, indices 0–7:
+
+`System`, `Babe`, `Timestamp`, `Authorship`, `Session`, `Grandpa`, `Balances`,
+`TransactionPayment`.
+
+### Session keys
+
+Two keys per validator: `babe` (sr25519) and `grandpa` (ed25519). Set at
+genesis; future lessons will wire rotation through `pallet_session::set_keys`
+against a validator's controller account.
+
+## JSON-RPC
+
+Beyond the standard `chain_*` / `state_*` / `system_*` namespaces:
+
+- `babe_epochAuthorship` (which authorities are eligible per slot of the
+  current epoch — `sc_consensus_babe_rpc`)
+- `grandpa_roundState`, `grandpa_proveFinality`,
+  `grandpa_subscribeJustifications` (`sc_consensus_grandpa_rpc`)
+
+## Caveats
+
+- **Equivocation reporting is stubbed.** `KeyOwnerProof = sp_core::Void` and
+  `EquivocationReportSystem = ()` — provable double-signing offences would be
+  recognised by BABE/GRANDPA but cannot be prosecuted on-chain. Lesson 3
+  (staking + offences) wires this up.
+- **No session manager.** `SessionManager = ()`, so the genesis validator set
+  never rotates. Lesson 3 introduces NPoS, after which the validator set is
+  reseeded every era by an on-chain election.
+- **Existing databases must be purged** when crossing a runtime version
+  boundary (spec_version changes).

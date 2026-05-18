@@ -1,6 +1,6 @@
 [package]
 name = "substrate-tutorial-runtime"
-description = "Substrate Tutorial solochain runtime (AURA + GRANDPA)."
+description = "Substrate Tutorial solochain runtime (BABE + GRANDPA)."
 version.workspace = true
 authors.workspace = true
 edition.workspace = true
@@ -26,16 +26,18 @@ frame-support = { features = ["experimental"], workspace = true }
 frame-system.workspace = true
 frame-system-rpc-runtime-api.workspace = true
 
-pallet-aura.workspace = true
+pallet-authorship.workspace = true
+pallet-babe.workspace = true
 pallet-balances.workspace = true
 pallet-grandpa.workspace = true
+pallet-session.workspace = true
 pallet-timestamp.workspace = true
 pallet-transaction-payment.workspace = true
 pallet-transaction-payment-rpc-runtime-api.workspace = true
 
 sp-api.workspace = true
 sp-block-builder.workspace = true
-sp-consensus-aura = { features = ["serde"], workspace = true }
+sp-consensus-babe = { features = ["serde"], workspace = true }
 sp-consensus-grandpa = { features = ["serde"], workspace = true }
 sp-core = { features = ["serde"], workspace = true }
 sp-genesis-builder.workspace = true
@@ -59,9 +61,11 @@ std = [
 	"frame-support/std",
 	"frame-system-rpc-runtime-api/std",
 	"frame-system/std",
-	"pallet-aura/std",
+	"pallet-authorship/std",
+	"pallet-babe/std",
 	"pallet-balances/std",
 	"pallet-grandpa/std",
+	"pallet-session/std",
 	"pallet-timestamp/std",
 	"pallet-transaction-payment-rpc-runtime-api/std",
 	"pallet-transaction-payment/std",
@@ -69,7 +73,7 @@ std = [
 	"serde_json/std",
 	"sp-api/std",
 	"sp-block-builder/std",
-	"sp-consensus-aura/std",
+	"sp-consensus-babe/std",
 	"sp-consensus-grandpa/std",
 	"sp-core/std",
 	"sp-genesis-builder/std",

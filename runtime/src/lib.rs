@@ -43,7 +43,7 @@ pub mod opaque {
 
 impl_opaque_keys! {
 	pub struct SessionKeys {
-		pub aura: Aura,
+		pub babe: Babe,
 		pub grandpa: Grandpa,
 	}
 }
@@ -52,18 +52,18 @@ impl_opaque_keys! {
 pub const VERSION: RuntimeVersion = RuntimeVersion {
 	spec_name: alloc::borrow::Cow::Borrowed("substrate-tutorial-runtime"),
 	impl_name: alloc::borrow::Cow::Borrowed("substrate-tutorial-runtime"),
-	authoring_version: 1,
-	spec_version: 100,
+	authoring_version: 2,
+	spec_version: 101,
 	impl_version: 1,
 	apis: apis::RUNTIME_API_VERSIONS,
-	transaction_version: 1,
+	transaction_version: 2,
 	system_version: 1,
 };
 
 mod block_times {
-	/// Average expected block time. Blocks are produced at a minimum duration
-	/// defined by `SLOT_DURATION`, which is picked up by `pallet_timestamp`
-	/// and in turn by `pallet_aura`.
+	/// Average expected block time. BABE's slot duration is the same; with
+	/// `PrimaryAndSecondaryPlainSlots` every slot produces a block, so blocks
+	/// and slots are 1:1.
 	pub const MILLI_SECS_PER_BLOCK: u64 = 6000;
 
 	// NOTE: Slot duration cannot be changed after launch without bricking block production.
@@ -77,6 +77,22 @@ pub const HOURS: BlockNumber = MINUTES * 60;
 pub const DAYS: BlockNumber = HOURS * 24;
 
 pub const BLOCK_HASH_COUNT: BlockNumber = 2400;
+
+/// Length of an epoch in blocks. With one block per slot, also the number of slots per epoch.
+pub const EPOCH_DURATION_IN_BLOCKS: BlockNumber = 10 * MINUTES;
+/// Length of an epoch in slots — identical to blocks for `PrimaryAndSecondaryPlainSlots`.
+pub const EPOCH_DURATION_IN_SLOTS: u64 = EPOCH_DURATION_IN_BLOCKS as u64;
+
+/// BABE primary-slot probability. Numerator/denominator: probability that any one authority
+/// wins a given primary slot. Matches substrate/bin/node's default.
+pub const PRIMARY_PROBABILITY: (u64, u64) = (1, 4);
+
+/// Genesis BABE epoch configuration.
+pub const BABE_GENESIS_EPOCH_CONFIG: sp_consensus_babe::BabeEpochConfiguration =
+	sp_consensus_babe::BabeEpochConfiguration {
+		c: PRIMARY_PROBABILITY,
+		allowed_slots: sp_consensus_babe::AllowedSlots::PrimaryAndSecondaryPlainSlots,
+	};
 
 // UNIT = the base number of indivisible units for balances
 pub const UNIT: Balance = 1_000_000_000_000;
@@ -149,17 +165,23 @@ mod runtime {
 	pub type System = frame_system;
 
 	#[runtime::pallet_index(1)]
-	pub type Timestamp = pallet_timestamp;
+	pub type Babe = pallet_babe;
 
 	#[runtime::pallet_index(2)]
-	pub type Aura = pallet_aura;
+	pub type Timestamp = pallet_timestamp;
 
 	#[runtime::pallet_index(3)]
-	pub type Grandpa = pallet_grandpa;
+	pub type Authorship = pallet_authorship;
 
 	#[runtime::pallet_index(4)]
-	pub type Balances = pallet_balances;
+	pub type Session = pallet_session;
 
 	#[runtime::pallet_index(5)]
+	pub type Grandpa = pallet_grandpa;
+
+	#[runtime::pallet_index(6)]
+	pub type Balances = pallet_balances;
+
+	#[runtime::pallet_index(7)]
 	pub type TransactionPayment = pallet_transaction_payment;
 }
