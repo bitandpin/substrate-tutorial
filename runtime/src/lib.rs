@@ -9,6 +9,7 @@ pub mod genesis_config_presets;
 
 extern crate alloc;
 use alloc::vec::Vec;
+use pallet_session::historical as pallet_session_historical;
 use sp_runtime::{
 	generic, impl_opaque_keys,
 	traits::{BlakeTwo256, IdentifyAccount, Verify},
@@ -45,6 +46,7 @@ impl_opaque_keys! {
 	pub struct SessionKeys {
 		pub babe: Babe,
 		pub grandpa: Grandpa,
+		pub im_online: ImOnline,
 	}
 }
 
@@ -53,10 +55,10 @@ pub const VERSION: RuntimeVersion = RuntimeVersion {
 	spec_name: alloc::borrow::Cow::Borrowed("substrate-tutorial-runtime"),
 	impl_name: alloc::borrow::Cow::Borrowed("substrate-tutorial-runtime"),
 	authoring_version: 2,
-	spec_version: 101,
+	spec_version: 102,
 	impl_version: 1,
 	apis: apis::RUNTIME_API_VERSIONS,
-	transaction_version: 2,
+	transaction_version: 3,
 	system_version: 1,
 };
 
@@ -144,6 +146,31 @@ pub type Executive = frame_executive::Executive<
 	AllPalletsWithSystem,
 >;
 
+// Offchain transaction-creation glue, required by pallets that submit unsigned extrinsics
+// (BABE/GRANDPA equivocation reports, ImOnline heartbeats).
+
+impl frame_system::offchain::SigningTypes for Runtime {
+	type Public = <Signature as Verify>::Signer;
+	type Signature = Signature;
+}
+
+impl<C> frame_system::offchain::CreateTransactionBase<C> for Runtime
+where
+	RuntimeCall: From<C>,
+{
+	type Extrinsic = UncheckedExtrinsic;
+	type RuntimeCall = RuntimeCall;
+}
+
+impl<LocalCall> frame_system::offchain::CreateBare<LocalCall> for Runtime
+where
+	RuntimeCall: From<LocalCall>,
+{
+	fn create_bare(call: RuntimeCall) -> UncheckedExtrinsic {
+		generic::UncheckedExtrinsic::new_bare(call).into()
+	}
+}
+
 #[frame_support::runtime]
 mod runtime {
 	#[runtime::runtime]
@@ -174,14 +201,26 @@ mod runtime {
 	pub type Authorship = pallet_authorship;
 
 	#[runtime::pallet_index(4)]
-	pub type Session = pallet_session;
-
-	#[runtime::pallet_index(5)]
-	pub type Grandpa = pallet_grandpa;
-
-	#[runtime::pallet_index(6)]
 	pub type Balances = pallet_balances;
 
-	#[runtime::pallet_index(7)]
+	#[runtime::pallet_index(5)]
 	pub type TransactionPayment = pallet_transaction_payment;
+
+	#[runtime::pallet_index(6)]
+	pub type Staking = pallet_staking;
+
+	#[runtime::pallet_index(7)]
+	pub type Session = pallet_session;
+
+	#[runtime::pallet_index(8)]
+	pub type Historical = pallet_session_historical;
+
+	#[runtime::pallet_index(9)]
+	pub type Grandpa = pallet_grandpa;
+
+	#[runtime::pallet_index(10)]
+	pub type ImOnline = pallet_im_online;
+
+	#[runtime::pallet_index(11)]
+	pub type Offences = pallet_offences;
 }

@@ -2,24 +2,38 @@
 
 use crate::{
 	AccountId, BabeConfig, BalancesConfig, RuntimeGenesisConfig, SessionConfig, SessionKeys,
-	BABE_GENESIS_EPOCH_CONFIG,
+	StakingConfig, BABE_GENESIS_EPOCH_CONFIG, UNIT,
 };
 use alloc::{vec, vec::Vec};
 use frame_support::build_struct_json_patch;
+use pallet_im_online::sr25519::AuthorityId as ImOnlineId;
+use pallet_staking::{Forcing, StakerStatus};
 use serde_json::Value;
 use sp_consensus_babe::AuthorityId as BabeId;
 use sp_consensus_grandpa::AuthorityId as GrandpaId;
 use sp_genesis_builder::{self, PresetId};
 use sp_keyring::{Ed25519Keyring, Sr25519Keyring};
+use sp_runtime::Perbill;
 
-fn session_keys(babe: BabeId, grandpa: GrandpaId) -> SessionKeys {
-	SessionKeys { babe, grandpa }
+const VALIDATOR_BOND: u128 = 100 * UNIT;
+
+fn session_keys(babe: BabeId, grandpa: GrandpaId, im_online: ImOnlineId) -> SessionKeys {
+	SessionKeys { babe, grandpa, im_online }
 }
 
+type AuthorityKeys = (AccountId, BabeId, GrandpaId, ImOnlineId);
+
 fn testnet_genesis(
-	initial_authorities: Vec<(AccountId, BabeId, GrandpaId)>,
+	initial_authorities: Vec<AuthorityKeys>,
 	endowed_accounts: Vec<AccountId>,
 ) -> Value {
+	let stakers = initial_authorities
+		.iter()
+		.map(|x| (x.0.clone(), x.0.clone(), VALIDATOR_BOND, StakerStatus::<AccountId>::Validator))
+		.collect::<Vec<_>>();
+
+	let invulnerables = initial_authorities.iter().map(|x| x.0.clone()).collect::<Vec<_>>();
+
 	build_struct_json_patch!(RuntimeGenesisConfig {
 		balances: BalancesConfig {
 			balances: endowed_accounts
@@ -32,14 +46,24 @@ fn testnet_genesis(
 		session: SessionConfig {
 			keys: initial_authorities
 				.iter()
-				.map(|x| (x.0.clone(), x.0.clone(), session_keys(x.1.clone(), x.2.clone())))
+				.map(|x| {
+					(x.0.clone(), x.0.clone(), session_keys(x.1.clone(), x.2.clone(), x.3.clone()))
+				})
 				.collect::<Vec<_>>(),
+		},
+		staking: StakingConfig {
+			validator_count: initial_authorities.len() as u32,
+			minimum_validator_count: 1,
+			invulnerables,
+			slash_reward_fraction: Perbill::from_percent(10),
+			force_era: Forcing::NotForcing,
+			stakers,
 		},
 	})
 }
 
-fn authority_keys(seed: Sr25519Keyring, gseed: Ed25519Keyring) -> (AccountId, BabeId, GrandpaId) {
-	(seed.to_account_id(), seed.public().into(), gseed.public().into())
+fn authority_keys(seed: Sr25519Keyring, gseed: Ed25519Keyring) -> AuthorityKeys {
+	(seed.to_account_id(), seed.public().into(), gseed.public().into(), seed.public().into())
 }
 
 /// Dev preset: single Alice validator + Alice/Bob/etc endowed accounts.
