@@ -1,8 +1,9 @@
 # Substrate Tutorial
 
-A Substrate-based solochain with BABE block production, GRANDPA finality, and
-NPoS validator economics with equivocation and liveness slashing. Built against
-the [polkadot-sdk](https://github.com/paritytech/polkadot-sdk) `stable2603` branch.
+A Substrate-based solochain with BABE block production, GRANDPA finality, NPoS
+validator economics with equivocation and liveness slashing, and on-chain
+governance via OpenGov (Gov2). Built against the
+[polkadot-sdk](https://github.com/paritytech/polkadot-sdk) `stable2603` branch.
 
 ## Toolchain
 
@@ -58,14 +59,16 @@ Use the `local` chain spec on both nodes (Alice + Bob as authorities):
 | Existential deposit   | 1 mUNIT                                |
 | Genesis validator bond| 100 UNIT                               |
 | SS58 prefix           | 42                                     |
-| Spec / impl version   | `102` / `1`                            |
+| OpenGov tracks        | 5 (Root, StakingAdmin, GeneralAdmin, ReferendumCanceller, ReferendumKiller) |
+| Spec / impl version   | `103` / `1`                            |
 
 ## Pallets
 
-12 pallets, indices 0–11:
+17 pallets, indices 0–16:
 
 `System`, `Babe`, `Timestamp`, `Authorship`, `Balances`, `TransactionPayment`,
-`Staking`, `Session`, `Historical`, `Grandpa`, `ImOnline`, `Offences`.
+`Staking`, `Session`, `Historical`, `Grandpa`, `ImOnline`, `Offences`,
+`Scheduler`, `Preimage`, `ConvictionVoting`, `Referenda`, `Origins`.
 
 ### Session keys
 
@@ -87,13 +90,22 @@ exists.
 ### Slashing
 
 - **BABE / GRANDPA equivocation** — provable double-signing by a validator;
-  reported through the `sp_consensus_*` runtime APIs (real `KeyOwnerProof`
-  now, not stubbed), prosecuted by `pallet_offences`.
+  reported through the `sp_consensus_*` runtime APIs, prosecuted by
+  `pallet_offences`.
 - **Liveness (ImOnline)** — validators send unsigned heartbeats each session;
   missing heartbeats trigger an `UnresponsivenessOffence`.
 
 Slashes are deferred 27 eras before execution. Genesis validators are marked
 invulnerable.
+
+### Governance
+
+OpenGov (Gov2). Anyone with bonded UNIT can submit a referendum into one of 5
+tracks; each track has its own approval/support curves, deposits, and
+decision/confirm periods (mirroring Polkadot's curves). Conviction voting locks
+balances for 1×–32× voting weight. Approved referenda execute through
+`pallet-scheduler` after the enactment period. `EnsureRoot` is reachable via
+the Root track.
 
 ## JSON-RPC
 
@@ -109,10 +121,16 @@ Beyond the standard `chain_*` / `state_*` / `system_*` namespaces:
 
 ## Caveats
 
-- **No governance yet.** Administrative calls (`force_new_era`,
-  `cancel_deferred_slash`, `set_code`) still require `EnsureRoot`, which has
-  no on-chain reach. Lesson 4 introduces OpenGov so referenda can dispatch
-  through Root and admin tracks.
+- **No sudo, ever.** Administrative calls (`force_new_era`,
+  `cancel_deferred_slash`, `set_code`) are gated on `EnsureRoot` or
+  track-specific origins; reaching them requires a successful OpenGov
+  referendum on the appropriate track. In production with the default
+  Root-track curves, runtime upgrades and similar calls have a 28-day decision
+  period.
+
+- **No treasury yet.** Slashed funds and reward dust accumulate in a holding
+  account but cannot be spent — there's no spend track and no treasury account.
+  Lesson 5 adds `pallet-treasury` and the Treasurer / BigSpender spend tracks.
 - **No bags-list, no nomination-pools, no multi-phase election.** On-chain
   Phragmén is fine up to ~1000 stakers. Beyond that, add those pallets.
 - **Existing databases must be purged** when crossing a runtime version

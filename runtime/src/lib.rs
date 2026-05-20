@@ -6,6 +6,8 @@ include!(concat!(env!("OUT_DIR"), "/wasm_binary.rs"));
 pub mod apis;
 pub mod configs;
 pub mod genesis_config_presets;
+pub mod origins;
+pub mod tracks;
 
 extern crate alloc;
 use alloc::vec::Vec;
@@ -55,7 +57,7 @@ pub const VERSION: RuntimeVersion = RuntimeVersion {
 	spec_name: alloc::borrow::Cow::Borrowed("substrate-tutorial-runtime"),
 	impl_name: alloc::borrow::Cow::Borrowed("substrate-tutorial-runtime"),
 	authoring_version: 2,
-	spec_version: 102,
+	spec_version: 103,
 	impl_version: 1,
 	apis: apis::RUNTIME_API_VERSIONS,
 	transaction_version: 3,
@@ -223,4 +225,19 @@ mod runtime {
 
 	#[runtime::pallet_index(11)]
 	pub type Offences = pallet_offences;
+
+	#[runtime::pallet_index(12)]
+	pub type Scheduler = pallet_scheduler;
+
+	#[runtime::pallet_index(13)]
+	pub type Preimage = pallet_preimage;
+
+	#[runtime::pallet_index(14)]
+	pub type ConvictionVoting = pallet_conviction_voting;
+
+	#[runtime::pallet_index(15)]
+	pub type Referenda = pallet_referenda;
+
+	#[runtime::pallet_index(16)]
+	pub type Origins = origins::pallet_custom_origins;
 }

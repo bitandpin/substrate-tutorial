@@ -30,9 +30,13 @@ frame-system-rpc-runtime-api.workspace = true
 pallet-authorship.workspace = true
 pallet-babe.workspace = true
 pallet-balances.workspace = true
+pallet-conviction-voting.workspace = true
 pallet-grandpa.workspace = true
 pallet-im-online.workspace = true
 pallet-offences.workspace = true
+pallet-preimage.workspace = true
+pallet-referenda.workspace = true
+pallet-scheduler.workspace = true
 pallet-session.workspace = true
 pallet-staking.workspace = true
 pallet-staking-reward-curve = { workspace = true, default-features = true }
@@ -72,9 +76,13 @@ std = [
 	"pallet-authorship/std",
 	"pallet-babe/std",
 	"pallet-balances/std",
+	"pallet-conviction-voting/std",
 	"pallet-grandpa/std",
 	"pallet-im-online/std",
 	"pallet-offences/std",
+	"pallet-preimage/std",
+	"pallet-referenda/std",
+	"pallet-scheduler/std",
 	"pallet-session/std",
 	"pallet-staking/std",
 	"pallet-staking-runtime-api/std",
