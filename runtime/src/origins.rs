@@ -7,6 +7,7 @@ pub use pallet_custom_origins::*;
 
 #[frame_support::pallet]
 pub mod pallet_custom_origins {
+	use crate::{Balance, UNIT};
 	use frame_support::pallet_prelude::*;
 
 	#[pallet::config]
@@ -28,6 +29,10 @@ pub mod pallet_custom_origins {
 		ReferendumCanceller,
 		/// Origin able to kill referenda (forfeits deposit).
 		ReferendumKiller,
+		/// Origin able to spend up to 1,000,000 UNIT from the treasury.
+		BigSpender,
+		/// Origin able to spend any amount from the treasury.
+		Treasurer,
 	}
 
 	macro_rules! decl_unit_ensures {
@@ -59,5 +64,46 @@ pub mod pallet_custom_origins {
 		};
 		() => {}
 	}
-	decl_unit_ensures!(StakingAdmin, GeneralAdmin, ReferendumCanceller, ReferendumKiller,);
+	decl_unit_ensures!(
+		StakingAdmin,
+		GeneralAdmin,
+		ReferendumCanceller,
+		ReferendumKiller,
+		Treasurer,
+	);
+
+	// `Spender`: graduated treasury-spend origin. The track that produced the origin
+	// determines the max balance the spend extrinsic may pay out. `Treasurer` has no
+	// cap; `BigSpender` is capped at 1,000,000 UNIT.
+	macro_rules! decl_ensure {
+		(
+			$vis:vis type $name:ident: EnsureOrigin<Success = $success_type:ty> {
+				$( $item:ident = $success:expr, )*
+			}
+		) => {
+			$vis struct $name;
+			impl<O: OriginTrait + From<Origin>> EnsureOrigin<O> for $name
+			where
+				for<'a> &'a O::PalletsOrigin: TryInto<&'a Origin>,
+			{
+				type Success = $success_type;
+				fn try_origin(o: O) -> Result<Self::Success, O> {
+					match o.caller().try_into() {
+						$(
+							Ok(Origin::$item) => return Ok($success),
+						)*
+						_ => (),
+					}
+					Err(o)
+				}
+			}
+		}
+	}
+
+	decl_ensure! {
+		pub type Spender: EnsureOrigin<Success = Balance> {
+			BigSpender = 1_000_000 * UNIT,
+			Treasurer = Balance::MAX,
+		}
+	}
 }

@@ -9,39 +9,43 @@ use frame_support::{
 	dispatch::DispatchClass,
 	parameter_types,
 	traits::{
-		fungible::HoldConsideration, ConstU128, ConstU32, ConstU64, ConstU8, EitherOf,
-		EqualPrivilegeOnly, LinearStoragePrice, VariantCountOf,
+		fungible::{Balanced, Credit, HoldConsideration},
+		tokens::{imbalance::ResolveTo, pay::PayFromAccount, UnityAssetBalanceConversion},
+		ConstU128, ConstU32, ConstU64, ConstU8, EitherOf, EitherOfDiverse, EqualPrivilegeOnly,
+		Imbalance, LinearStoragePrice, OnUnbalanced, VariantCountOf,
 	},
 	weights::{
 		constants::{RocksDbWeight, WEIGHT_REF_TIME_PER_SECOND},
 		IdentityFee, Weight,
 	},
+	PalletId,
 };
 use frame_system::{
 	limits::{BlockLength, BlockWeights},
-	EnsureRoot, EnsureSigned,
+	EnsureRoot, EnsureRootWithSuccess, EnsureSigned,
 };
 use pallet_im_online::sr25519::AuthorityId as ImOnlineId;
 use pallet_session::historical as pallet_session_historical;
 use pallet_transaction_payment::{ConstFeeMultiplier, FungibleAdapter, Multiplier};
 use sp_runtime::{
 	curve::PiecewiseLinear,
-	traits::{ConvertInto, One},
+	traits::{AccountIdConversion, ConvertInto, IdentityLookup, One},
 	transaction_validity::TransactionPriority,
-	Perbill,
+	Perbill, Permill,
 };
 use sp_version::RuntimeVersion;
 
 use super::{
 	origins::{
-		pallet_custom_origins, GeneralAdmin, ReferendumCanceller, ReferendumKiller, StakingAdmin,
+		pallet_custom_origins, GeneralAdmin, ReferendumCanceller, ReferendumKiller, Spender,
+		StakingAdmin, Treasurer,
 	},
 	tracks::TracksInfo,
 	AccountId, Babe, Balance, Balances, Block, BlockNumber, Hash, Historical, ImOnline, Nonce,
 	Offences, OriginCaller, PalletInfo, Preimage, Referenda, Runtime, RuntimeCall, RuntimeEvent,
 	RuntimeFreezeReason, RuntimeHoldReason, RuntimeOrigin, RuntimeTask, Scheduler, Session,
-	SessionKeys, Staking, System, Timestamp, DAYS, EPOCH_DURATION_IN_SLOTS, EXISTENTIAL_DEPOSIT,
-	MILLI_SECS_PER_BLOCK, MILLI_UNIT, SLOT_DURATION, UNIT, VERSION,
+	SessionKeys, Staking, System, Timestamp, Treasury, DAYS, EPOCH_DURATION_IN_SLOTS,
+	EXISTENTIAL_DEPOSIT, MILLI_SECS_PER_BLOCK, MILLI_UNIT, SLOT_DURATION, UNIT, VERSION,
 };
 
 const NORMAL_DISPATCH_RATIO: Perbill = Perbill::from_percent(75);
@@ -208,10 +212,10 @@ impl pallet_staking::Config for Runtime {
 	type CurrencyBalance = Balance;
 	type UnixTime = Timestamp;
 	type CurrencyToVote = sp_staking::currency_to_vote::U128CurrencyToVote;
-	type RewardRemainder = ();
+	type RewardRemainder = ResolveTo<TreasuryAccount, Balances>;
 	type RuntimeEvent = RuntimeEvent;
 	type RuntimeHoldReason = RuntimeHoldReason;
-	type Slash = ();
+	type Slash = ResolveTo<TreasuryAccount, Balances>;
 	type Reward = ();
 	type SessionsPerEra = SessionsPerEra;
 	type BondingDuration = BondingDuration;
@@ -283,7 +287,7 @@ parameter_types! {
 
 impl pallet_transaction_payment::Config for Runtime {
 	type RuntimeEvent = RuntimeEvent;
-	type OnChargeTransaction = FungibleAdapter<Balances, ()>;
+	type OnChargeTransaction = FungibleAdapter<Balances, DealWithFees>;
 	type OperationalFeeMultiplier = ConstU8<5>;
 	type WeightToFee = IdentityFee<Balance>;
 	type LengthToFee = IdentityFee<Balance>;
@@ -367,7 +371,7 @@ impl pallet_referenda::Config for Runtime {
 	type SubmitOrigin = EnsureSigned<AccountId>;
 	type CancelOrigin = EitherOf<EnsureRoot<AccountId>, ReferendumCanceller>;
 	type KillOrigin = EitherOf<EnsureRoot<AccountId>, ReferendumKiller>;
-	type Slash = (); // Slashed deposits are burned (no treasury yet).
+	type Slash = Treasury;
 	type Votes = pallet_conviction_voting::VotesOf<Runtime>;
 	type Tally = pallet_conviction_voting::TallyOf<Runtime>;
 	type SubmissionDeposit = SubmissionDeposit;
@@ -377,4 +381,66 @@ impl pallet_referenda::Config for Runtime {
 	type Tracks = TracksInfo;
 	type Preimages = Preimage;
 	type BlockNumberProvider = frame_system::Pallet<Runtime>;
+}
+
+// ── Treasury ──────────────────────────────────────────────────────────────────
+
+parameter_types! {
+	pub const TreasuryPalletId: PalletId = PalletId(*b"st/trsry");
+	pub TreasuryAccount: AccountId = TreasuryPalletId::get().into_account_truncating();
+	pub const SpendPeriod: BlockNumber = 24 * DAYS;
+	pub const Burn: Permill = Permill::from_percent(1);
+	pub const MaxApprovals: u32 = 100;
+	pub const PayoutSpendPeriod: BlockNumber = 30 * DAYS;
+	pub const MaxBalance: Balance = Balance::MAX;
+}
+
+impl pallet_treasury::Config for Runtime {
+	type PalletId = TreasuryPalletId;
+	type Currency = Balances;
+	type RejectOrigin = EitherOfDiverse<EnsureRoot<AccountId>, Treasurer>;
+	type RuntimeEvent = RuntimeEvent;
+	type SpendPeriod = SpendPeriod;
+	type Burn = Burn;
+	type BurnDestination = ();
+	type SpendFunds = ();
+	type WeightInfo = ();
+	type MaxApprovals = MaxApprovals;
+	type SpendOrigin = EitherOf<EnsureRootWithSuccess<AccountId, MaxBalance>, Spender>;
+	type AssetKind = ();
+	type Beneficiary = AccountId;
+	type BeneficiaryLookup = IdentityLookup<AccountId>;
+	type Paymaster = PayFromAccount<Balances, TreasuryAccount>;
+	type BalanceConverter = UnityAssetBalanceConversion;
+	type PayoutPeriod = PayoutSpendPeriod;
+	type BlockNumberProvider = frame_system::Pallet<Runtime>;
+}
+
+/// Routes a `Credit` to the current block author. The author is resolved from BABE's
+/// session-keyed signing account via `pallet_authorship::FindAuthor` (wired in this runtime
+/// to `pallet_session::FindAccountFromAuthorIndex<Self, Babe>`). If no author is available
+/// (e.g. genesis), the credit is dropped here and burned.
+pub struct ToAuthor;
+impl OnUnbalanced<Credit<AccountId, Balances>> for ToAuthor {
+	fn on_nonzero_unbalanced(credit: Credit<AccountId, Balances>) {
+		if let Some(author) = pallet_authorship::Pallet::<Runtime>::author() {
+			let _ = <Balances as Balanced<AccountId>>::resolve(&author, credit);
+		}
+	}
+}
+
+/// Split transaction fees: 80% to block author, 20% to treasury. Tips go 100% to treasury.
+pub struct DealWithFees;
+impl OnUnbalanced<Credit<AccountId, Balances>> for DealWithFees {
+	fn on_unbalanceds(mut fees_then_tips: impl Iterator<Item = Credit<AccountId, Balances>>) {
+		if let Some(fees) = fees_then_tips.next() {
+			// `ration(20, 80)` => `(20% credit, 80% credit)`.
+			let mut split = fees.ration(20, 80);
+			if let Some(tips) = fees_then_tips.next() {
+				tips.merge_into(&mut split.0);
+			}
+			ResolveTo::<TreasuryAccount, Balances>::on_unbalanced(split.0);
+			ToAuthor::on_unbalanced(split.1);
+		}
+	}
 }

@@ -57,7 +57,7 @@ pub const VERSION: RuntimeVersion = RuntimeVersion {
 	spec_name: alloc::borrow::Cow::Borrowed("substrate-tutorial-runtime"),
 	impl_name: alloc::borrow::Cow::Borrowed("substrate-tutorial-runtime"),
 	authoring_version: 2,
-	spec_version: 103,
+	spec_version: 104,
 	impl_version: 1,
 	apis: apis::RUNTIME_API_VERSIONS,
 	transaction_version: 3,
@@ -240,4 +240,7 @@ mod runtime {
 
 	#[runtime::pallet_index(16)]
 	pub type Origins = origins::pallet_custom_origins;
+
+	#[runtime::pallet_index(17)]
+	pub type Treasury = pallet_treasury;
 }

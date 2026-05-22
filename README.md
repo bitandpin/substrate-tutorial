@@ -1,8 +1,8 @@
 # Substrate Tutorial
 
 A Substrate-based solochain with BABE block production, GRANDPA finality, NPoS
-validator economics with equivocation and liveness slashing, and on-chain
-governance via OpenGov (Gov2). Built against the
+validator economics, OpenGov governance, and a sovereign treasury fed by fees,
+tips, slashes, and forfeited governance deposits. Built against the
 [polkadot-sdk](https://github.com/paritytech/polkadot-sdk) `stable2603` branch.
 
 ## Toolchain
@@ -59,16 +59,20 @@ Use the `local` chain spec on both nodes (Alice + Bob as authorities):
 | Existential deposit   | 1 mUNIT                                |
 | Genesis validator bond| 100 UNIT                               |
 | SS58 prefix           | 42                                     |
-| OpenGov tracks        | 5 (Root, StakingAdmin, GeneralAdmin, ReferendumCanceller, ReferendumKiller) |
-| Spec / impl version   | `103` / `1`                            |
+| Fee split             | 20% treasury / 80% author              |
+| Tip split             | 100% treasury                          |
+| Treasury burn         | 1% per 24-day spend period             |
+| OpenGov tracks        | 7 (Root, StakingAdmin, GeneralAdmin, ReferendumCanceller, ReferendumKiller, Treasurer, BigSpender) |
+| Spec / impl version   | `104` / `1`                            |
 
 ## Pallets
 
-17 pallets, indices 0–16:
+18 pallets, indices 0–17:
 
 `System`, `Babe`, `Timestamp`, `Authorship`, `Balances`, `TransactionPayment`,
 `Staking`, `Session`, `Historical`, `Grandpa`, `ImOnline`, `Offences`,
-`Scheduler`, `Preimage`, `ConvictionVoting`, `Referenda`, `Origins`.
+`Scheduler`, `Preimage`, `ConvictionVoting`, `Referenda`, `Origins`,
+`Treasury`.
 
 ### Session keys
 
@@ -83,9 +87,8 @@ NPoS with on-chain Phragmén election. Validators bond UNIT, optionally
 nominators delegate stake to them (up to 16 nominations per nominator), and
 each era an on-chain election picks up to 100 validators by total backing.
 Rewards follow the Polkadot reward curve: ~2.5% min inflation, ~10% max,
-targeting 50% of total issuance staked. Reward dust (`RewardRemainder`) is
-burned for now; slashes accumulate in a holding account until a treasury
-exists.
+targeting 50% of total issuance staked. Reward dust (`RewardRemainder`) and
+slashes accumulate in the treasury.
 
 ### Slashing
 
@@ -95,17 +98,29 @@ exists.
 - **Liveness (ImOnline)** — validators send unsigned heartbeats each session;
   missing heartbeats trigger an `UnresponsivenessOffence`.
 
-Slashes are deferred 27 eras before execution. Genesis validators are marked
-invulnerable.
+Slashed funds accumulate in the treasury. Slashes are deferred 27 eras before
+execution. Genesis validators are marked invulnerable.
 
 ### Governance
 
-OpenGov (Gov2). Anyone with bonded UNIT can submit a referendum into one of 5
+OpenGov (Gov2). Anyone with bonded UNIT can submit a referendum into one of 7
 tracks; each track has its own approval/support curves, deposits, and
 decision/confirm periods (mirroring Polkadot's curves). Conviction voting locks
 balances for 1×–32× voting weight. Approved referenda execute through
 `pallet-scheduler` after the enactment period. `EnsureRoot` is reachable via
 the Root track.
+
+### Treasury
+
+Sovereign on-chain account fed by:
+- 20% of every transaction's base fee
+- 100% of every transaction's tip
+- staking slashes and reward remainders
+- forfeited referendum deposits (when killed/rejected)
+
+Spending happens through OpenGov referenda on the `Treasurer` (unlimited) or
+`BigSpender` (1,000,000 UNIT cap) tracks. 1% of the unspent balance is burned
+each `SpendPeriod`.
 
 ## JSON-RPC
 
@@ -128,10 +143,10 @@ Beyond the standard `chain_*` / `state_*` / `system_*` namespaces:
   Root-track curves, runtime upgrades and similar calls have a 28-day decision
   period.
 
-- **No treasury yet.** Slashed funds and reward dust accumulate in a holding
-  account but cannot be spent — there's no spend track and no treasury account.
-  Lesson 5 adds `pallet-treasury` and the Treasurer / BigSpender spend tracks.
 - **No bags-list, no nomination-pools, no multi-phase election.** On-chain
   Phragmén is fine up to ~1000 stakers. Beyond that, add those pallets.
+- **No bounties / tips / recovery / vesting / assets.** Spending happens
+  exclusively through OpenGov spend tracks. Add the relevant pallets when the
+  chain has a workflow that benefits from them.
 - **Existing databases must be purged** when crossing a runtime version
   boundary (spec_version changes).

@@ -44,6 +44,7 @@ pallet-staking-runtime-api.workspace = true
 pallet-timestamp.workspace = true
 pallet-transaction-payment.workspace = true
 pallet-transaction-payment-rpc-runtime-api.workspace = true
+pallet-treasury.workspace = true
 
 sp-api.workspace = true
 sp-block-builder.workspace = true
@@ -89,6 +90,7 @@ std = [
 	"pallet-timestamp/std",
 	"pallet-transaction-payment-rpc-runtime-api/std",
 	"pallet-transaction-payment/std",
+	"pallet-treasury/std",
 	"scale-info/std",
 	"serde_json/std",
 	"sp-api/std",
