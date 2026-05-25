@@ -1,5 +1,6 @@
 // Pallet configurations.
 
+use codec::{Decode, DecodeWithMemTracking, Encode, MaxEncodedLen};
 use frame_election_provider_support::{
 	bounds::{ElectionBounds, ElectionBoundsBuilder},
 	onchain, SequentialPhragmen,
@@ -12,7 +13,7 @@ use frame_support::{
 		fungible::{Balanced, Credit, HoldConsideration},
 		tokens::{imbalance::ResolveTo, pay::PayFromAccount, UnityAssetBalanceConversion},
 		ConstU128, ConstU32, ConstU64, ConstU8, EitherOf, EitherOfDiverse, EqualPrivilegeOnly,
-		Imbalance, LinearStoragePrice, OnUnbalanced, VariantCountOf,
+		Imbalance, InstanceFilter, LinearStoragePrice, OnUnbalanced, VariantCountOf,
 	},
 	weights::{
 		constants::{RocksDbWeight, WEIGHT_REF_TIME_PER_SECOND},
@@ -24,12 +25,14 @@ use frame_system::{
 	limits::{BlockLength, BlockWeights},
 	EnsureRoot, EnsureRootWithSuccess, EnsureSigned,
 };
+use pallet_identity::legacy::IdentityInfo;
 use pallet_im_online::sr25519::AuthorityId as ImOnlineId;
 use pallet_session::historical as pallet_session_historical;
 use pallet_transaction_payment::{ConstFeeMultiplier, FungibleAdapter, Multiplier};
+use scale_info::TypeInfo;
 use sp_runtime::{
 	curve::PiecewiseLinear,
-	traits::{AccountIdConversion, ConvertInto, IdentityLookup, One},
+	traits::{AccountIdConversion, BlakeTwo256, ConvertInto, IdentityLookup, One, Verify},
 	transaction_validity::TransactionPriority,
 	Perbill, Permill,
 };
@@ -44,7 +47,7 @@ use super::{
 	AccountId, Babe, Balance, Balances, Block, BlockNumber, Hash, Historical, ImOnline, Nonce,
 	Offences, OriginCaller, PalletInfo, Preimage, Referenda, Runtime, RuntimeCall, RuntimeEvent,
 	RuntimeFreezeReason, RuntimeHoldReason, RuntimeOrigin, RuntimeTask, Scheduler, Session,
-	SessionKeys, Staking, System, Timestamp, Treasury, DAYS, EPOCH_DURATION_IN_SLOTS,
+	SessionKeys, Signature, Staking, System, Timestamp, Treasury, DAYS, EPOCH_DURATION_IN_SLOTS,
 	EXISTENTIAL_DEPOSIT, MILLI_SECS_PER_BLOCK, MILLI_UNIT, SLOT_DURATION, UNIT, VERSION,
 };
 
@@ -443,4 +446,189 @@ impl OnUnbalanced<Credit<AccountId, Balances>> for DealWithFees {
 			ToAuthor::on_unbalanced(split.1);
 		}
 	}
+}
+
+// ── Accounts-as-institutions: identity, utility, multisig, proxy ──────────────
+
+/// Storage-deposit formula, matching Polkadot's ratios:
+/// `items * 20 UNIT + bytes * 1 mUNIT`. Polkadot uses `items * 2000 CENTS + bytes * 100
+/// MILLICENTS`; CENTS = DOT/100, MILLICENTS = CENTS/1000, so the resulting per-item / per-byte
+/// quantities collapse to the same numerical ratio in our UNIT-denominated balances.
+const fn deposit(items: u32, bytes: u32) -> Balance {
+	items as Balance * 20 * UNIT + bytes as Balance * MILLI_UNIT
+}
+
+parameter_types! {
+	pub const BasicDeposit: Balance = 10 * UNIT;
+	pub const ByteDeposit: Balance = deposit(0, 1);
+	pub const UsernameDeposit: Balance = deposit(0, 32);
+	pub const SubAccountDeposit: Balance = 2 * UNIT;
+	pub const MaxSubAccounts: u32 = 100;
+	pub const MaxAdditionalFields: u32 = 100;
+	pub const MaxRegistrars: u32 = 20;
+}
+
+impl pallet_identity::Config for Runtime {
+	type RuntimeEvent = RuntimeEvent;
+	type Currency = Balances;
+	type Slashed = Treasury;
+	type BasicDeposit = BasicDeposit;
+	type ByteDeposit = ByteDeposit;
+	type UsernameDeposit = UsernameDeposit;
+	type SubAccountDeposit = SubAccountDeposit;
+	type MaxSubAccounts = MaxSubAccounts;
+	type IdentityInformation = IdentityInfo<MaxAdditionalFields>;
+	type MaxRegistrars = MaxRegistrars;
+	type ForceOrigin = EitherOf<EnsureRoot<AccountId>, GeneralAdmin>;
+	type RegistrarOrigin = EitherOf<EnsureRoot<AccountId>, GeneralAdmin>;
+	type OffchainSignature = Signature;
+	type SigningPublicKey = <Signature as Verify>::Signer;
+	type UsernameAuthorityOrigin = EnsureRoot<AccountId>;
+	type PendingUsernameExpiration = ConstU32<{ 7 * DAYS }>;
+	type UsernameGracePeriod = ConstU32<{ 30 * DAYS }>;
+	type MaxSuffixLength = ConstU32<7>;
+	type MaxUsernameLength = ConstU32<32>;
+	type WeightInfo = pallet_identity::weights::SubstrateWeight<Runtime>;
+}
+
+impl pallet_utility::Config for Runtime {
+	type RuntimeEvent = RuntimeEvent;
+	type RuntimeCall = RuntimeCall;
+	type PalletsOrigin = OriginCaller;
+	type WeightInfo = pallet_utility::weights::SubstrateWeight<Runtime>;
+}
+
+parameter_types! {
+	// Storage item: 32-byte key, 4+4+16+32 = 56-byte value -> deposit(1, 88).
+	pub const MultisigDepositBase: Balance = deposit(1, 88);
+	pub const MultisigDepositFactor: Balance = deposit(0, 32);
+	pub const MaxSignatories: u32 = 100;
+}
+
+impl pallet_multisig::Config for Runtime {
+	type RuntimeEvent = RuntimeEvent;
+	type RuntimeCall = RuntimeCall;
+	type Currency = Balances;
+	type DepositBase = MultisigDepositBase;
+	type DepositFactor = MultisigDepositFactor;
+	type MaxSignatories = MaxSignatories;
+	type WeightInfo = pallet_multisig::weights::SubstrateWeight<Runtime>;
+	type BlockNumberProvider = frame_system::Pallet<Runtime>;
+}
+
+parameter_types! {
+	// One storage item; key size 32, value size 8.
+	pub const ProxyDepositBase: Balance = deposit(1, 8);
+	pub const ProxyDepositFactor: Balance = deposit(0, 33);
+	pub const MaxProxies: u32 = 32;
+	pub const AnnouncementDepositBase: Balance = deposit(1, 8);
+	pub const AnnouncementDepositFactor: Balance = deposit(0, 66);
+	pub const MaxPending: u32 = 32;
+}
+
+/// Proxy permission classes. Each variant filters `RuntimeCall` to a subset of permitted
+/// extrinsics. `is_superset` defines the partial order used for `add_proxy` permission checks:
+/// a proxy may register another proxy only with an equal or more restrictive type.
+#[derive(
+	Copy,
+	Clone,
+	Eq,
+	PartialEq,
+	Ord,
+	PartialOrd,
+	Encode,
+	Decode,
+	DecodeWithMemTracking,
+	Debug,
+	MaxEncodedLen,
+	TypeInfo,
+)]
+pub enum ProxyType {
+	/// Full access; equivalent to using the proxied account directly.
+	Any,
+	/// Everything except moving native balance out of the proxied account.
+	NonTransfer,
+	/// OpenGov participation: vote, submit/cancel referenda, treasury extrinsics.
+	Governance,
+	/// Staking lifecycle: bond/unbond, nominate, validate, session-key management.
+	Staking,
+	/// Identity registrar role: only `provide_judgement` (plus utility wrappers).
+	IdentityJudgement,
+	/// Only `Proxy::reject_announcement` -- a "tripwire" key for revoking pending delayed calls.
+	CancelProxy,
+}
+impl Default for ProxyType {
+	fn default() -> Self {
+		Self::Any
+	}
+}
+impl InstanceFilter<RuntimeCall> for ProxyType {
+	fn filter(&self, c: &RuntimeCall) -> bool {
+		match self {
+			ProxyType::Any => true,
+			ProxyType::NonTransfer => matches!(
+				c,
+				RuntimeCall::System(..)
+					| RuntimeCall::Babe(..)
+					| RuntimeCall::Timestamp(..)
+					| RuntimeCall::Grandpa(..)
+					| RuntimeCall::Session(..)
+					| RuntimeCall::Staking(..)
+					| RuntimeCall::ImOnline(..)
+					| RuntimeCall::Scheduler(..)
+					| RuntimeCall::Preimage(..)
+					| RuntimeCall::ConvictionVoting(..)
+					| RuntimeCall::Referenda(..)
+					| RuntimeCall::Treasury(..)
+					| RuntimeCall::Identity(..)
+					| RuntimeCall::Utility(..)
+					| RuntimeCall::Multisig(..)
+					| RuntimeCall::Proxy(..)
+			),
+			ProxyType::Governance => matches!(
+				c,
+				RuntimeCall::ConvictionVoting(..)
+					| RuntimeCall::Referenda(..)
+					| RuntimeCall::Treasury(..)
+					| RuntimeCall::Utility(..)
+			),
+			ProxyType::Staking => matches!(
+				c,
+				RuntimeCall::Staking(..) | RuntimeCall::Session(..) | RuntimeCall::Utility(..)
+			),
+			ProxyType::IdentityJudgement => matches!(
+				c,
+				RuntimeCall::Identity(pallet_identity::Call::provide_judgement { .. })
+					| RuntimeCall::Utility(..)
+			),
+			ProxyType::CancelProxy => {
+				matches!(c, RuntimeCall::Proxy(pallet_proxy::Call::reject_announcement { .. }))
+			},
+		}
+	}
+	fn is_superset(&self, o: &Self) -> bool {
+		match (self, o) {
+			(x, y) if x == y => true,
+			(ProxyType::Any, _) => true,
+			(_, ProxyType::Any) => false,
+			(ProxyType::NonTransfer, _) => true,
+			_ => false,
+		}
+	}
+}
+
+impl pallet_proxy::Config for Runtime {
+	type RuntimeEvent = RuntimeEvent;
+	type RuntimeCall = RuntimeCall;
+	type Currency = Balances;
+	type ProxyType = ProxyType;
+	type ProxyDepositBase = ProxyDepositBase;
+	type ProxyDepositFactor = ProxyDepositFactor;
+	type MaxProxies = MaxProxies;
+	type WeightInfo = pallet_proxy::weights::SubstrateWeight<Runtime>;
+	type MaxPending = MaxPending;
+	type CallHasher = BlakeTwo256;
+	type AnnouncementDepositBase = AnnouncementDepositBase;
+	type AnnouncementDepositFactor = AnnouncementDepositFactor;
+	type BlockNumberProvider = frame_system::Pallet<Runtime>;
 }

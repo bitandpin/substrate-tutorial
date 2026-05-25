@@ -1,9 +1,10 @@
 # Substrate Tutorial
 
 A Substrate-based solochain with BABE block production, GRANDPA finality, NPoS
-validator economics, OpenGov governance, and a sovereign treasury fed by fees,
-tips, slashes, and forfeited governance deposits. Built against the
-[polkadot-sdk](https://github.com/paritytech/polkadot-sdk) `stable2603` branch.
+validator economics, OpenGov governance, a sovereign treasury, and the
+institutional-accounts layer (identity, utility, multisig, proxy). Built
+against the [polkadot-sdk](https://github.com/paritytech/polkadot-sdk)
+`stable2603` branch.
 
 ## Toolchain
 
@@ -63,16 +64,17 @@ Use the `local` chain spec on both nodes (Alice + Bob as authorities):
 | Tip split             | 100% treasury                          |
 | Treasury burn         | 1% per 24-day spend period             |
 | OpenGov tracks        | 7 (Root, StakingAdmin, GeneralAdmin, ReferendumCanceller, ReferendumKiller, Treasurer, BigSpender) |
-| Spec / impl version   | `104` / `1`                            |
+| Proxy types           | 6 (Any, NonTransfer, Governance, Staking, IdentityJudgement, CancelProxy) |
+| Spec / impl version   | `105` / `1`                            |
 
 ## Pallets
 
-18 pallets, indices 0–17:
+22 pallets, indices 0–21:
 
 `System`, `Babe`, `Timestamp`, `Authorship`, `Balances`, `TransactionPayment`,
 `Staking`, `Session`, `Historical`, `Grandpa`, `ImOnline`, `Offences`,
 `Scheduler`, `Preimage`, `ConvictionVoting`, `Referenda`, `Origins`,
-`Treasury`.
+`Treasury`, `Identity`, `Utility`, `Multisig`, `Proxy`.
 
 ### Session keys
 
@@ -122,6 +124,17 @@ Spending happens through OpenGov referenda on the `Treasurer` (unlimited) or
 `BigSpender` (1,000,000 UNIT cap) tracks. 1% of the unspent balance is burned
 each `SpendPeriod`.
 
+### Accounts as institutions
+
+- **Identity** — on-chain identity claims with registrar-issued judgements,
+  optional sub-accounts, and a username system.
+- **Utility** — `batch` / `batch_all` / `as_derivative` / `with_weight`.
+  Atomic batching and deterministic sub-accounts.
+- **Multisig** — deterministic M-of-N accounts with on-chain approval flow.
+- **Proxy** — delegated keys with `InstanceFilter`-scoped permissions. Six
+  proxy types: `Any`, `NonTransfer`, `Governance`, `Staking`,
+  `IdentityJudgement`, `CancelProxy`.
+
 ## JSON-RPC
 
 Beyond the standard `chain_*` / `state_*` / `system_*` namespaces:
@@ -148,5 +161,8 @@ Beyond the standard `chain_*` / `state_*` / `system_*` namespaces:
 - **No bounties / tips / recovery / vesting / assets.** Spending happens
   exclusively through OpenGov spend tracks. Add the relevant pallets when the
   chain has a workflow that benefits from them.
+- **Polkadot.js Apps hides the "Set on-chain identity" menu for unknown
+  chains.** Use Developer → Extrinsics → `identity.setIdentity` directly, or
+  add Substrate Tutorial to a local fork of `apps-config`.
 - **Existing databases must be purged** when crossing a runtime version
   boundary (spec_version changes).
