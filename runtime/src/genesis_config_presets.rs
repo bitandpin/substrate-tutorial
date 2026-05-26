@@ -12,8 +12,8 @@ use serde_json::Value;
 use sp_consensus_babe::AuthorityId as BabeId;
 use sp_consensus_grandpa::AuthorityId as GrandpaId;
 use sp_genesis_builder::{self, PresetId};
-use sp_keyring::{Ed25519Keyring, Sr25519Keyring};
 use sp_runtime::Perbill;
+use substrate_tutorial_keyring::Keyring;
 
 const VALIDATOR_BOND: u128 = 100 * UNIT;
 
@@ -29,10 +29,10 @@ fn testnet_genesis(
 ) -> Value {
 	let stakers = initial_authorities
 		.iter()
-		.map(|x| (x.0.clone(), x.0.clone(), VALIDATOR_BOND, StakerStatus::<AccountId>::Validator))
+		.map(|x| (x.0, x.0, VALIDATOR_BOND, StakerStatus::<AccountId>::Validator))
 		.collect::<Vec<_>>();
 
-	let invulnerables = initial_authorities.iter().map(|x| x.0.clone()).collect::<Vec<_>>();
+	let invulnerables = initial_authorities.iter().map(|x| x.0).collect::<Vec<_>>();
 
 	build_struct_json_patch!(RuntimeGenesisConfig {
 		balances: BalancesConfig {
@@ -46,9 +46,7 @@ fn testnet_genesis(
 		session: SessionConfig {
 			keys: initial_authorities
 				.iter()
-				.map(|x| {
-					(x.0.clone(), x.0.clone(), session_keys(x.1.clone(), x.2.clone(), x.3.clone()))
-				})
+				.map(|x| (x.0, x.0, session_keys(x.1.clone(), x.2.clone(), x.3.clone())))
 				.collect::<Vec<_>>(),
 		},
 		staking: StakingConfig {
@@ -62,34 +60,30 @@ fn testnet_genesis(
 	})
 }
 
-fn authority_keys(seed: Sr25519Keyring, gseed: Ed25519Keyring) -> AuthorityKeys {
-	(seed.to_account_id(), seed.public().into(), gseed.public().into(), seed.public().into())
-}
-
-/// Dev preset: single Alice validator + Alice/Bob/etc endowed accounts.
-pub fn development_config_genesis() -> Value {
-	testnet_genesis(
-		vec![authority_keys(Sr25519Keyring::Alice, Ed25519Keyring::Alice)],
-		vec![
-			Sr25519Keyring::Alice.to_account_id(),
-			Sr25519Keyring::Bob.to_account_id(),
-			Sr25519Keyring::AliceStash.to_account_id(),
-			Sr25519Keyring::BobStash.to_account_id(),
-		],
+/// Build authority keys: H160 stash + BABE (sr25519) + GRANDPA (ed25519) + ImOnline (sr25519).
+/// Session keys are derived from the keyring's bound sr25519/ed25519 identities.
+fn authority_keys(k: Keyring) -> AuthorityKeys {
+	(
+		k.to_account_id(),
+		k.sr25519_public().into(),
+		k.ed25519_public().into(),
+		k.sr25519_public().into(),
 	)
 }
 
-/// Local-testnet preset: two-validator (Alice + Bob) chain for a multi-node local test.
+/// Dev preset: single Alith validator + all six Moonbeam test accounts endowed.
+pub fn development_config_genesis() -> Value {
+	testnet_genesis(
+		vec![authority_keys(Keyring::Alith)],
+		Keyring::iter().map(Keyring::to_account_id).collect(),
+	)
+}
+
+/// Local-testnet preset: two-validator (Alith + Baltathar) chain for a multi-node local test.
 pub fn local_config_genesis() -> Value {
 	testnet_genesis(
-		vec![
-			authority_keys(Sr25519Keyring::Alice, Ed25519Keyring::Alice),
-			authority_keys(Sr25519Keyring::Bob, Ed25519Keyring::Bob),
-		],
-		Sr25519Keyring::iter()
-			.filter(|v| v != &Sr25519Keyring::One && v != &Sr25519Keyring::Two)
-			.map(|v| v.to_account_id())
-			.collect::<Vec<_>>(),
+		vec![authority_keys(Keyring::Alith), authority_keys(Keyring::Baltathar)],
+		Keyring::iter().map(Keyring::to_account_id).collect(),
 	)
 }
 

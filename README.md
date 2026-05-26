@@ -1,10 +1,10 @@
 # Substrate Tutorial
 
 A Substrate-based solochain with BABE block production, GRANDPA finality, NPoS
-validator economics, OpenGov governance, a sovereign treasury, and the
-institutional-accounts layer (identity, utility, multisig, proxy). Built
-against the [polkadot-sdk](https://github.com/paritytech/polkadot-sdk)
-`stable2603` branch.
+validator economics, OpenGov governance, a sovereign treasury, the
+institutional-accounts layer (identity, utility, multisig, proxy), and an
+H160-native (Ethereum-flavored) account model. Built against the
+[polkadot-sdk](https://github.com/paritytech/polkadot-sdk) `stable2603` branch.
 
 ## Toolchain
 
@@ -28,20 +28,25 @@ cargo build --release
 ./target/release/substrate-tutorial --dev
 ```
 
-`--dev` selects the development chain spec: a single-validator (Alice) chain
-with `Alice`, `Bob`, `AliceStash` and `BobStash` endowed at genesis. Alice is
-bonded as the genesis validator with 100 UNIT and marked invulnerable. State
-is purged on restart unless `--base-path` is set.
+`--dev` selects the development chain spec: a single-validator (Alith) chain
+with the six Moonbeam test accounts (Alith, Baltathar, Charleth, Dorothy, Ethan,
+Faith) endowed at genesis. Alith is bonded as the genesis validator with 100
+UNIT and marked invulnerable. State is purged on restart unless `--base-path`
+is set.
 
 ## Run a local two-node testnet
 
-Use the `local` chain spec on both nodes (Alice + Bob as authorities):
+Use the `local` chain spec on both nodes (Alith + Baltathar as authorities):
 
 ```bash
 ./target/release/substrate-tutorial --chain local --alice --base-path /tmp/substrate-tutorial/alice
 ./target/release/substrate-tutorial --chain local --bob   --base-path /tmp/substrate-tutorial/bob \
-  --bootnodes /ip4/127.0.0.1/tcp/30333/p2p/<alice-peer-id>
+  --bootnodes /ip4/127.0.0.1/tcp/30333/p2p/<alith-peer-id>
 ```
+
+(The `--alice` / `--bob` CLI flags inject the standard sr25519/ed25519 session
+keys; Alith's stash account is bound to Alice's session keys in `substrate-tutorial-keyring`,
+and likewise Baltathar ↔ Bob.)
 
 ## Chain parameters
 
@@ -59,13 +64,15 @@ Use the `local` chain spec on both nodes (Alice + Bob as authorities):
 | Token symbol          | UNIT (12 decimals)                     |
 | Existential deposit   | 1 mUNIT                                |
 | Genesis validator bond| 100 UNIT                               |
-| SS58 prefix           | 42                                     |
+| Account model         | H160 (20-byte Ethereum addresses)      |
+| Signature scheme      | ECDSA (`EthereumSignature`)            |
+| SS58 prefix           | 42 (advertised but unused; addresses are H160) |
 | Fee split             | 20% treasury / 80% author              |
 | Tip split             | 100% treasury                          |
 | Treasury burn         | 1% per 24-day spend period             |
 | OpenGov tracks        | 7 (Root, StakingAdmin, GeneralAdmin, ReferendumCanceller, ReferendumKiller, Treasurer, BigSpender) |
 | Proxy types           | 6 (Any, NonTransfer, Governance, Staking, IdentityJudgement, CancelProxy) |
-| Spec / impl version   | `105` / `1`                            |
+| Spec / impl version   | `106` / `1`                            |
 
 ## Pallets
 
@@ -135,6 +142,27 @@ each `SpendPeriod`.
   proxy types: `Any`, `NonTransfer`, `Governance`, `Staking`,
   `IdentityJudgement`, `CancelProxy`.
 
+### Account model
+
+H160 (20-byte) addresses end-to-end. `Signature = EthereumSignature`,
+`AccountId = AccountId20`, `Address = AccountId`, `Lookup = IdentityLookup<AccountId>`.
+Extrinsics are signed with secp256k1 over the SCALE-encoded payload — the same curve Ethereum uses, but not an Ethereum transaction, so MetaMask can't sign a native extrinsic. Polkadot.js Apps signs them through the Ethereum crypto path instead; MetaMask signs EVM transactions once Frontier is in place.
+The chain spec advertises `isEthereum: true`, which makes Polkadot.js Apps
+display Ethereum-style hex addresses and route signing through the Ethereum
+prompt path.
+
+Genesis presets endow six well-known test accounts (Alith, Baltathar, Charleth,
+Dorothy, Ethan, Faith) whose private keys are published with the Moonbeam test
+keyring. Import any of them into MetaMask to sign EVM transactions. The
+`substrate-tutorial-keyring` crate exposes these identities for genesis, tests, and tooling.
+
+Validator session keys (BABE sr25519, GRANDPA ed25519, ImOnline sr25519) are
+still substrate-flavored — `EthereumSignature` covers user extrinsics but block
+production and finality use the regular Substrate signature schemes.
+`substrate-tutorial-keyring` binds each H160 test account to a fixed sr25519/ed25519 pair
+(Alith ↔ Alice, Baltathar ↔ Bob, …) so test deployments have predictable
+session keys.
+
 ## JSON-RPC
 
 Beyond the standard `chain_*` / `state_*` / `system_*` namespaces:
@@ -164,5 +192,8 @@ Beyond the standard `chain_*` / `state_*` / `system_*` namespaces:
 - **Polkadot.js Apps hides the "Set on-chain identity" menu for unknown
   chains.** Use Developer → Extrinsics → `identity.setIdentity` directly, or
   add Substrate Tutorial to a local fork of `apps-config`.
+- **SS58 prefix is advertised but unused.** Addresses are 20-byte hex strings,
+  not SS58. The `42` prefix lingers in the chain spec for tooling that still
+  expects it but means nothing for user-facing serialisation.
 - **Existing databases must be purged** when crossing a runtime version
   boundary (spec_version changes).

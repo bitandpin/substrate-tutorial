@@ -9,6 +9,7 @@ fn substrate_tutorial_properties() -> Properties {
 	p.insert("tokenSymbol".into(), "UNIT".into());
 	p.insert("tokenDecimals".into(), 12.into());
 	p.insert("ss58Format".into(), 42.into());
+	p.insert("isEthereum".into(), true.into());
 	p
 }
 

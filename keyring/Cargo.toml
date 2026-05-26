@@ -1,0 +1,27 @@
+[package]
+name = "substrate-tutorial-keyring"
+description = "Well-known test identities for substrate-tutorial's H160-native dev/local chain specs."
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+fp-account.workspace = true
+hex-literal = { workspace = true }
+sp-core = { workspace = true, default-features = false }
+sp-keyring.workspace = true
+
+[features]
+default = ["std"]
+std = [
+	"fp-account/std",
+	"sp-core/std",
+	"sp-keyring/std",
+]
