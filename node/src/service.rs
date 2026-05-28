@@ -1,5 +1,9 @@
 //! Service implementation: builds the substrate-tutorial node from the runtime.
 
+use crate::eth::{
+	db_config_dir, new_frontier_partial, spawn_frontier_tasks, EthConfiguration, FrontierBackend,
+	FrontierBlockImport, FrontierPartialComponents, StorageOverride, StorageOverrideHandler,
+};
 use futures::FutureExt;
 use sc_client_api::{Backend, BlockBackend};
 use sc_consensus_babe::{self, BabeBlockImport, BabeLink, BabeWorkerHandle, SlotProportion};
@@ -11,20 +15,27 @@ use sp_consensus_babe::inherents::BabeCreateInherentDataProviders;
 use std::{sync::Arc, time::Duration};
 use substrate_tutorial_runtime::{apis::RuntimeApi, opaque::Block};
 
-pub(crate) type FullClient = sc_service::TFullClient<
-	Block,
-	RuntimeApi,
-	sc_executor::WasmExecutor<sp_io::SubstrateHostFunctions>,
->;
-type FullBackend = sc_service::TFullBackend<Block>;
+/// Host functions exposed to the runtime. Frontier's `pallet_evm` uses
+/// `storage_proof_size` so we extend the substrate default set with it.
+pub type HostFunctions = (
+	sp_io::SubstrateHostFunctions,
+	cumulus_primitives_proof_size_hostfunction::storage_proof_size::HostFunctions,
+);
+
+pub(crate) type FullClient =
+	sc_service::TFullClient<Block, RuntimeApi, sc_executor::WasmExecutor<HostFunctions>>;
+pub(crate) type FullBackend = sc_service::TFullBackend<Block>;
 type FullSelectChain = sc_consensus::LongestChain<FullBackend, Block>;
 
 type GrandpaBlockImport =
 	sc_consensus_grandpa::GrandpaBlockImport<FullBackend, Block, FullClient, FullSelectChain>;
+/// Frontier wraps the GRANDPA block import so EVM state changes per block are
+/// tracked in the secondary Frontier DB (mapping substrate-block → Ethereum-block hash).
+type FrontierBlockImportT = FrontierBlockImport<Block, GrandpaBlockImport, FullClient>;
 type BabeBlockImportT = BabeBlockImport<
 	Block,
 	FullClient,
-	GrandpaBlockImport,
+	FrontierBlockImportT,
 	BabeCreateInherentDataProviders<Block>,
 	FullSelectChain,
 >;
@@ -44,10 +55,15 @@ pub type Service = sc_service::PartialComponents<
 		BabeWorkerHandle<Block>,
 		sc_consensus_grandpa::LinkHalf<Block, FullClient, FullSelectChain>,
 		Option<Telemetry>,
+		FrontierBackend,
+		Arc<dyn StorageOverride<Block>>,
 	),
 >;
 
-pub fn new_partial(config: &Configuration) -> Result<Service, ServiceError> {
+pub fn new_partial(
+	config: &Configuration,
+	_eth_config: &EthConfiguration,
+) -> Result<Service, ServiceError> {
 	let telemetry = config
 		.telemetry_endpoints
 		.clone()
@@ -59,7 +75,7 @@ pub fn new_partial(config: &Configuration) -> Result<Service, ServiceError> {
 		})
 		.transpose()?;
 
-	let executor = sc_service::new_wasm_executor::<sp_io::SubstrateHostFunctions>(&config.executor);
+	let executor = sc_service::new_wasm_executor::<HostFunctions>(&config.executor);
 	let (client, backend, keystore_container, task_manager) =
 		sc_service::new_full_parts::<Block, RuntimeApi, _>(
 			config,
@@ -96,11 +112,23 @@ pub fn new_partial(config: &Configuration) -> Result<Service, ServiceError> {
 	)?;
 	let justification_import = grandpa_block_import.clone();
 
+	// Frontier: open the KeyValue backend (mapping sync DB) and the storage-override
+	// adapter the eth_* RPC namespaces read state through.
+	let storage_override = Arc::new(StorageOverrideHandler::<Block, _, _>::new(client.clone()));
+	let frontier_backend = FrontierBackend::KeyValue(Arc::new(fc_db::kv::Backend::open(
+		Arc::clone(&client),
+		&config.database,
+		&db_config_dir(config),
+	)?));
+
+	// Wrap GRANDPA's block import with Frontier's so EVM state hashes are tracked.
+	let frontier_block_import = FrontierBlockImport::new(grandpa_block_import, client.clone());
+
 	let babe_config = sc_consensus_babe::configuration(&*client)?;
 	let slot_duration = babe_config.slot_duration();
 	let (block_import, babe_link) = sc_consensus_babe::block_import(
 		babe_config,
-		grandpa_block_import,
+		frontier_block_import,
 		client.clone(),
 		Arc::new(move |_, _| async move {
 			let timestamp = sp_timestamp::InherentDataProvider::from_system_time();
@@ -135,7 +163,15 @@ pub fn new_partial(config: &Configuration) -> Result<Service, ServiceError> {
 		keystore_container,
 		select_chain,
 		transaction_pool,
-		other: (block_import, babe_link, babe_worker_handle, grandpa_link, telemetry),
+		other: (
+			block_import,
+			babe_link,
+			babe_worker_handle,
+			grandpa_link,
+			telemetry,
+			frontier_backend,
+			storage_override,
+		),
 	})
 }
 
@@ -144,6 +180,7 @@ pub fn new_full<
 	N: sc_network::NetworkBackend<Block, <Block as sp_runtime::traits::Block>::Hash>,
 >(
 	config: Configuration,
+	eth_config: EthConfiguration,
 ) -> Result<TaskManager, ServiceError> {
 	let sc_service::PartialComponents {
 		client,
@@ -153,8 +190,29 @@ pub fn new_full<
 		keystore_container,
 		select_chain,
 		transaction_pool,
-		other: (block_import, babe_link, babe_worker_handle, grandpa_link, mut telemetry),
-	} = new_partial(&config)?;
+		other:
+			(
+				block_import,
+				babe_link,
+				babe_worker_handle,
+				grandpa_link,
+				mut telemetry,
+				frontier_backend,
+				storage_override,
+			),
+	} = new_partial(&config, &eth_config)?;
+
+	let FrontierPartialComponents { filter_pool, fee_history_cache, fee_history_cache_limit } =
+		new_frontier_partial(&eth_config)?;
+	let frontier_backend = Arc::new(frontier_backend);
+	// Cap pending pubsub notifications per subscriber globally (mapping-sync uses this).
+	fc_mapping_sync::set_max_pending_notifications_per_subscriber(
+		eth_config.pubsub_max_pending_notifications,
+	);
+	let pubsub_notification_sinks: fc_mapping_sync::EthereumBlockNotificationSinks<
+		fc_mapping_sync::EthereumBlockNotification<Block>,
+	> = Default::default();
+	let pubsub_notification_sinks = Arc::new(pubsub_notification_sinks);
 
 	let mut net_config = sc_network::config::FullNetworkConfiguration::<
 		Block,
@@ -197,6 +255,25 @@ pub fn new_full<
 			metrics,
 		})?;
 
+	// Frontier maintenance tasks (mapping-sync, filter-pool eviction, fee-history cache).
+	spawn_frontier_tasks(
+		&task_manager,
+		client.clone(),
+		backend.clone(),
+		frontier_backend.clone(),
+		filter_pool.clone(),
+		storage_override.clone(),
+		fee_history_cache.clone(),
+		fee_history_cache_limit,
+		config.state_pruning.as_ref().and_then(|p| match p {
+			sc_service::PruningMode::ArchiveAll => None,
+			sc_service::PruningMode::ArchiveCanonical => None,
+			sc_service::PruningMode::Constrained(c) => c.max_blocks.map(|n| n as u64),
+		}),
+		sync_service.clone(),
+		pubsub_notification_sinks.clone(),
+	);
+
 	if config.offchain_worker.enabled {
 		let offchain_workers =
 			sc_offchain::OffchainWorkers::new(sc_offchain::OffchainWorkerOptions {
@@ -233,6 +310,18 @@ pub fn new_full<
 		Some(shared_authority_set.clone()),
 	);
 
+	// Cache for Ethereum block data shared across eth_* handlers; pre-spawn its
+	// background prune task.
+	let block_data_cache = Arc::new(fc_rpc::EthBlockDataCacheTask::new(
+		task_manager.spawn_handle(),
+		storage_override.clone(),
+		eth_config.eth_log_block_cache,
+		eth_config.eth_statuses_cache,
+		prometheus_registry.clone(),
+	));
+	let logs_journal_config =
+		fc_rpc::LogsJournalConfig::from_max_total_bytes(eth_config.logs_journal_max_total_bytes);
+
 	let rpc_extensions_builder = {
 		let client = client.clone();
 		let pool = transaction_pool.clone();
@@ -243,8 +332,51 @@ pub fn new_full<
 		let shared_voter_state = shared_voter_state.clone();
 		let justification_stream = justification_stream.clone();
 		let finality_proof_provider = finality_proof_provider.clone();
+		let network = network.clone();
+		let sync_service = sync_service.clone();
+		let frontier_backend = frontier_backend.clone();
+		let storage_override = storage_override.clone();
+		let filter_pool = filter_pool.clone();
+		let fee_history_cache = fee_history_cache.clone();
+		let pubsub_notification_sinks = pubsub_notification_sinks.clone();
+		let is_authority = role.is_authority();
+		let enable_dev_signer = eth_config.enable_dev_signer;
+		let max_past_logs = eth_config.max_past_logs;
+		let max_block_range = eth_config.max_block_range;
+		let execute_gas_limit_multiplier = eth_config.execute_gas_limit_multiplier;
+		let rpc_allow_unprotected_txs = eth_config.rpc_allow_unprotected_txs;
 
 		Box::new(move |subscription_executor: sc_rpc::SubscriptionTaskExecutor| {
+			let eth_deps = crate::rpc::EthDeps {
+				client: client.clone(),
+				pool: pool.clone(),
+				converter: Some(
+					substrate_tutorial_runtime::TransactionConverter::<Block>::default(),
+				),
+				is_authority,
+				enable_dev_signer,
+				network: Arc::new(network.clone()),
+				sync: sync_service.clone(),
+				frontier_backend: match &*frontier_backend {
+					fc_db::Backend::KeyValue(b) => b.clone(),
+					fc_db::Backend::Sql(b) => b.clone(),
+				},
+				storage_override: storage_override.clone(),
+				block_data_cache: block_data_cache.clone(),
+				filter_pool: filter_pool.clone(),
+				max_past_logs,
+				max_block_range,
+				logs_journal_config: logs_journal_config.clone(),
+				fee_history_cache: fee_history_cache.clone(),
+				fee_history_cache_limit,
+				execute_gas_limit_multiplier,
+				rpc_allow_unprotected_txs,
+				forced_parent_hashes: None,
+				pending_create_inherent_data_providers: move |_, _| async move {
+					let timestamp = sp_timestamp::InherentDataProvider::from_system_time();
+					Ok(timestamp)
+				},
+			};
 			let deps = crate::rpc::FullDeps {
 				client: client.clone(),
 				pool: pool.clone(),
@@ -257,11 +389,17 @@ pub fn new_full<
 					shared_voter_state: shared_voter_state.clone(),
 					shared_authority_set: shared_authority_set.clone(),
 					justification_stream: justification_stream.clone(),
-					subscription_executor,
+					subscription_executor: subscription_executor.clone(),
 					finality_provider: finality_proof_provider.clone(),
 				},
+				eth: eth_deps,
 			};
-			crate::rpc::create_full(deps).map_err(Into::into)
+			crate::rpc::create_full::<_, _, _, _, _, _, ()>(
+				deps,
+				subscription_executor,
+				pubsub_notification_sinks.clone(),
+			)
+			.map_err(Into::into)
 		})
 	};
 

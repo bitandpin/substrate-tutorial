@@ -2,9 +2,11 @@
 
 A Substrate-based solochain with BABE block production, GRANDPA finality, NPoS
 validator economics, OpenGov governance, a sovereign treasury, the
-institutional-accounts layer (identity, utility, multisig, proxy), and an
-H160-native (Ethereum-flavored) account model. Built against the
-[polkadot-sdk](https://github.com/paritytech/polkadot-sdk) `stable2603` branch.
+institutional-accounts layer (identity, utility, multisig, proxy), an
+H160-native account model, and full Frontier EVM compatibility (`pallet-evm` +
+`pallet-ethereum` + full `eth_*` JSON-RPC). Built against the
+[polkadot-sdk](https://github.com/paritytech/polkadot-sdk) `stable2603` branch
+and [frontier](https://github.com/polkadot-evm/frontier) `stable2603`.
 
 ## Toolchain
 
@@ -72,16 +74,20 @@ and likewise Baltathar ↔ Bob.)
 | Treasury burn         | 1% per 24-day spend period             |
 | OpenGov tracks        | 7 (Root, StakingAdmin, GeneralAdmin, ReferendumCanceller, ReferendumKiller, Treasurer, BigSpender) |
 | Proxy types           | 6 (Any, NonTransfer, Governance, Staking, IdentityJudgement, CancelProxy) |
-| Spec / impl version   | `106` / `1`                            |
+| EVM chain id          | `1337`                                 |
+| EVM block gas limit   | 75,000,000                             |
+| Precompiles           | 6 (ECRecover, SHA256, RIPEMD160, Identity, Modexp, SHA3-FIPS @ 0x400) |
+| Spec / impl version   | `107` / `1`                            |
 
 ## Pallets
 
-22 pallets, indices 0–21:
+27 pallets, indices 0–26:
 
 `System`, `Babe`, `Timestamp`, `Authorship`, `Balances`, `TransactionPayment`,
 `Staking`, `Session`, `Historical`, `Grandpa`, `ImOnline`, `Offences`,
 `Scheduler`, `Preimage`, `ConvictionVoting`, `Referenda`, `Origins`,
-`Treasury`, `Identity`, `Utility`, `Multisig`, `Proxy`.
+`Treasury`, `Identity`, `Utility`, `Multisig`, `Proxy`,
+`Ethereum`, `EVM`, `EVMChainId`, `BaseFee`, `DynamicFee`.
 
 ### Session keys
 
@@ -163,6 +169,18 @@ production and finality use the regular Substrate signature schemes.
 (Alith ↔ Alice, Baltathar ↔ Bob, …) so test deployments have predictable
 session keys.
 
+### EVM
+
+Full Frontier EVM compatibility on top of the H160 account model. Ethereum
+transactions ride a `fp_self_contained::UncheckedExtrinsic` envelope so they
+dispatch through `pallet_ethereum::transact` without an outer Substrate
+signature. Six Ethereum-mainnet-compatible precompiles are wired at the usual
+addresses (`0x01`-`0x05`) plus `SHA3-FIPS` at `0x400`. `block.coinbase` resolves
+to the BABE primary author via a `FindAuthorTruncated<Babe>` adapter (sr25519
+public key truncated to 20 bytes). Gas fees use `pallet_base_fee` (EIP-1559
+style) atop `pallet_dynamic_fee` to track network demand. EVM `chain_id` is
+exposed via `pallet_evm_chain_id` and advertised in chain spec properties.
+
 ## JSON-RPC
 
 Beyond the standard `chain_*` / `state_*` / `system_*` namespaces:
@@ -174,6 +192,14 @@ Beyond the standard `chain_*` / `state_*` / `system_*` namespaces:
 - `pallet_staking_runtime_api::StakingApi`: `nominations_quota`,
   `eras_stakers_page_count`, `pending_rewards` — accessed by frontends
   through the standard `state_call` path.
+- **Full Ethereum-compatibility RPC**: `eth_*` (chainId, blockNumber, getBalance,
+  getCode, call, estimateGas, sendRawTransaction, getTransactionByHash,
+  getTransactionReceipt, …), `eth_filter_*` (newFilter, getFilterLogs,
+  getLogs, …), `eth_subscribe` / `eth_unsubscribe` (newHeads, logs, pendingTxs),
+  `net_*` (version, listening, peerCount), `web3_*` (clientVersion, sha3),
+  `debug_*` (traceTransaction, traceBlock), and (with `--features txpool`)
+  `txpool_*`. Pending-block simulation uses a `BabeConsensusDataProvider` so
+  `eth_call` against `"pending"` resolves `block.coinbase` to a real authority.
 
 ## Caveats
 
@@ -195,5 +221,11 @@ Beyond the standard `chain_*` / `state_*` / `system_*` namespaces:
 - **SS58 prefix is advertised but unused.** Addresses are 20-byte hex strings,
   not SS58. The `42` prefix lingers in the chain spec for tooling that still
   expects it but means nothing for user-facing serialisation.
+- **`chain_id = 1337` is a placeholder.** Pick a real, registered EVM chain id
+  before any public deployment to avoid MetaMask replay-attack collisions.
+- **EVM `block.coinbase` is only consistent at finalised heights.** During
+  pending-block simulation it's the slot author from `BabeConsensusDataProvider`,
+  which is correct but speculative — fully accurate only once the block is
+  imported.
 - **Existing databases must be purged** when crossing a runtime version
   boundary (spec_version changes).

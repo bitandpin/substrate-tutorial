@@ -1,8 +1,8 @@
 // Genesis presets exposed through `sp_genesis_builder::GenesisBuilder`.
 
 use crate::{
-	AccountId, BabeConfig, BalancesConfig, RuntimeGenesisConfig, SessionConfig, SessionKeys,
-	StakingConfig, BABE_GENESIS_EPOCH_CONFIG, UNIT,
+	AccountId, BabeConfig, BalancesConfig, EVMChainIdConfig, RuntimeGenesisConfig, SessionConfig,
+	SessionKeys, StakingConfig, BABE_GENESIS_EPOCH_CONFIG, UNIT,
 };
 use alloc::{vec, vec::Vec};
 use frame_support::build_struct_json_patch;
@@ -57,6 +57,7 @@ fn testnet_genesis(
 			force_era: Forcing::NotForcing,
 			stakers,
 		},
+		evm_chain_id: EVMChainIdConfig { chain_id: 1337 },
 	})
 }
 

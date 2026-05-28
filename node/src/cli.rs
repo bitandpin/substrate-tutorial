@@ -5,6 +5,10 @@ pub struct Cli {
 
 	#[clap(flatten)]
 	pub run: sc_cli::RunCmd,
+
+	/// Ethereum compatibility (Frontier) settings.
+	#[clap(flatten)]
+	pub eth: crate::eth::EthConfiguration,
 }
 
 #[derive(Debug, clap::Subcommand)]

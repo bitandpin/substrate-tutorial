@@ -21,6 +21,10 @@ scale-info = { features = ["derive", "serde"], workspace = true }
 serde_json = { workspace = true, default-features = false, features = ["alloc"] }
 
 fp-account = { workspace = true, features = ["serde"] }
+fp-ethereum.workspace = true
+fp-evm = { workspace = true, features = ["serde"] }
+fp-rpc.workspace = true
+fp-self-contained = { workspace = true, features = ["serde"] }
 
 frame-election-provider-support.workspace = true
 frame-executive.workspace = true
@@ -32,7 +36,15 @@ frame-system-rpc-runtime-api.workspace = true
 pallet-authorship.workspace = true
 pallet-babe.workspace = true
 pallet-balances.workspace = true
+pallet-base-fee.workspace = true
 pallet-conviction-voting.workspace = true
+pallet-dynamic-fee.workspace = true
+pallet-ethereum.workspace = true
+pallet-evm.workspace = true
+pallet-evm-chain-id.workspace = true
+pallet-evm-precompile-modexp.workspace = true
+pallet-evm-precompile-sha3fips.workspace = true
+pallet-evm-precompile-simple.workspace = true
 pallet-grandpa.workspace = true
 pallet-identity.workspace = true
 pallet-im-online.workspace = true
@@ -77,6 +89,10 @@ default = ["std"]
 std = [
 	"codec/std",
 	"fp-account/std",
+	"fp-ethereum/std",
+	"fp-evm/std",
+	"fp-rpc/std",
+	"fp-self-contained/std",
 	"frame-election-provider-support/std",
 	"frame-executive/std",
 	"frame-metadata-hash-extension/std",
@@ -86,7 +102,15 @@ std = [
 	"pallet-authorship/std",
 	"pallet-babe/std",
 	"pallet-balances/std",
+	"pallet-base-fee/std",
 	"pallet-conviction-voting/std",
+	"pallet-dynamic-fee/std",
+	"pallet-ethereum/std",
+	"pallet-evm/std",
+	"pallet-evm-chain-id/std",
+	"pallet-evm-precompile-modexp/std",
+	"pallet-evm-precompile-sha3fips/std",
+	"pallet-evm-precompile-simple/std",
 	"pallet-grandpa/std",
 	"pallet-identity/std",
 	"pallet-im-online/std",

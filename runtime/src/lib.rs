@@ -1,4 +1,5 @@
 #![cfg_attr(not(feature = "std"), no_std)]
+#![recursion_limit = "256"]
 
 #[cfg(feature = "std")]
 include!(concat!(env!("OUT_DIR"), "/wasm_binary.rs"));
@@ -7,15 +8,23 @@ pub mod apis;
 pub mod configs;
 pub mod genesis_config_presets;
 pub mod origins;
+pub mod precompiles;
 pub mod tracks;
 
 extern crate alloc;
 use alloc::vec::Vec;
+use core::marker::PhantomData;
 use fp_account::EthereumSignature;
+use frame_support::{traits::FindAuthor, ConsensusEngineId};
 use pallet_session::historical as pallet_session_historical;
+use sp_core::H160;
 use sp_runtime::{
 	generic, impl_opaque_keys,
-	traits::{BlakeTwo256, IdentifyAccount, Verify},
+	traits::{
+		BlakeTwo256, DispatchInfoOf, Dispatchable, IdentifyAccount, PostDispatchInfoOf, Verify,
+	},
+	transaction_validity::{TransactionValidity, TransactionValidityError},
+	RuntimeAppPublic,
 };
 #[cfg(feature = "std")]
 use sp_version::NativeVersion;
@@ -57,10 +66,10 @@ pub const VERSION: RuntimeVersion = RuntimeVersion {
 	spec_name: alloc::borrow::Cow::Borrowed("substrate-tutorial-runtime"),
 	impl_name: alloc::borrow::Cow::Borrowed("substrate-tutorial-runtime"),
 	authoring_version: 2,
-	spec_version: 106,
+	spec_version: 107,
 	impl_version: 1,
 	apis: apis::RUNTIME_API_VERSIONS,
-	transaction_version: 4,
+	transaction_version: 5,
 	system_version: 1,
 };
 
@@ -106,6 +115,17 @@ pub const MICRO_UNIT: Balance = 1_000_000;
 /// Existential deposit.
 pub const EXISTENTIAL_DEPOSIT: Balance = MILLI_UNIT;
 
+// ── EVM gas parameters ────────────────────────────────────────────────────────
+
+/// Block gas limit. Mirrors frontier-template's default.
+pub const BLOCK_GAS_LIMIT: u64 = 75_000_000;
+/// Compute budget per block, used to derive `WeightPerGas` for the EVM.
+pub const WEIGHT_MILLISECS_PER_BLOCK: u64 = 2000;
+/// Maximum POV (proof-of-validity) size per block.
+pub const MAX_POV_SIZE: u64 = 5 * 1024 * 1024;
+/// Maximum storage growth per block in bytes.
+pub const MAX_STORAGE_GROWTH: u64 = 400 * 1024;
+
 #[cfg(feature = "std")]
 pub fn native_version() -> NativeVersion {
 	NativeVersion { runtime_version: VERSION, can_author_with: Default::default() }
@@ -138,7 +158,9 @@ pub type TxExtension = (
 );
 
 pub type UncheckedExtrinsic =
-	generic::UncheckedExtrinsic<Address, RuntimeCall, Signature, TxExtension>;
+	fp_self_contained::UncheckedExtrinsic<Address, RuntimeCall, Signature, TxExtension>;
+pub type CheckedExtrinsic =
+	fp_self_contained::CheckedExtrinsic<AccountId, RuntimeCall, TxExtension, H160>;
 pub type SignedPayload = generic::SignedPayload<RuntimeCall, TxExtension>;
 pub type Executive = frame_executive::Executive<
 	Runtime,
@@ -169,7 +191,120 @@ where
 	RuntimeCall: From<LocalCall>,
 {
 	fn create_bare(call: RuntimeCall) -> UncheckedExtrinsic {
-		generic::UncheckedExtrinsic::new_bare(call).into()
+		UncheckedExtrinsic::new_bare(call)
+	}
+}
+
+// ── Frontier: FindAuthor adapter for the EVM ──────────────────────────────────
+//
+// pallet_evm::Config::FindAuthor needs an `H160` (used as `block.coinbase` in
+// EVM execution). BABE's session-key-based author lookup yields an authority
+// index; we resolve that to the BABE authority's sr25519 public key and take
+// 20 bytes of it as the EVM-side coinbase. This matches frontier-template's
+// pattern (just adapted from Aura → Babe). The H160 is a deterministic
+// function of the consensus identity but isn't a "real" account on the chain.
+pub struct FindAuthorTruncated<F>(PhantomData<F>);
+impl<F: FindAuthor<u32>> FindAuthor<H160> for FindAuthorTruncated<F> {
+	fn find_author<'a, I>(digests: I) -> Option<H160>
+	where
+		I: 'a + IntoIterator<Item = (ConsensusEngineId, &'a [u8])>,
+	{
+		let author_index = F::find_author(digests)?;
+		let authorities = pallet_babe::Authorities::<Runtime>::get();
+		let (authority_id, _weight) = authorities.get(author_index as usize)?;
+		Some(H160::from_slice(&authority_id.to_raw_vec()[4..24]))
+	}
+}
+
+// ── Frontier: SelfContainedCall dispatch for Ethereum transactions ────────────
+//
+// Ethereum transactions are submitted as `pallet_ethereum::Call::transact` and
+// carry their own ECDSA signature inside the call payload (the substrate
+// signed-extension envelope is `None`). `fp_self_contained::SelfContainedCall`
+// teaches the runtime to detect those calls, recover the H160 sender, and
+// dispatch them via `pallet_ethereum::RawOrigin::EthereumTransaction`.
+impl fp_self_contained::SelfContainedCall for RuntimeCall {
+	type SignedInfo = H160;
+
+	fn is_self_contained(&self) -> bool {
+		match self {
+			RuntimeCall::Ethereum(call) => call.is_self_contained(),
+			_ => false,
+		}
+	}
+
+	fn check_self_contained(&self) -> Option<Result<Self::SignedInfo, TransactionValidityError>> {
+		match self {
+			RuntimeCall::Ethereum(call) => call.check_self_contained(),
+			_ => None,
+		}
+	}
+
+	fn validate_self_contained(
+		&self,
+		info: &Self::SignedInfo,
+		dispatch_info: &DispatchInfoOf<RuntimeCall>,
+		len: usize,
+	) -> Option<TransactionValidity> {
+		match self {
+			RuntimeCall::Ethereum(call) => call.validate_self_contained(info, dispatch_info, len),
+			_ => None,
+		}
+	}
+
+	fn pre_dispatch_self_contained(
+		&self,
+		info: &Self::SignedInfo,
+		dispatch_info: &DispatchInfoOf<RuntimeCall>,
+		len: usize,
+	) -> Option<Result<(), TransactionValidityError>> {
+		match self {
+			RuntimeCall::Ethereum(call) => {
+				call.pre_dispatch_self_contained(info, dispatch_info, len)
+			},
+			_ => None,
+		}
+	}
+
+	fn apply_self_contained(
+		self,
+		info: Self::SignedInfo,
+	) -> Option<sp_runtime::DispatchResultWithInfo<PostDispatchInfoOf<Self>>> {
+		match self {
+			call @ RuntimeCall::Ethereum(pallet_ethereum::Call::transact { .. }) => {
+				Some(call.dispatch(RuntimeOrigin::from(
+					pallet_ethereum::RawOrigin::EthereumTransaction(info),
+				)))
+			},
+			_ => None,
+		}
+	}
+}
+
+// ── Frontier: TransactionConverter (Ethereum tx → substrate extrinsic) ────────
+//
+// `fp_rpc::ConvertTransaction` is used by node-side RPC (`eth_sendRawTransaction`)
+// to wrap an Ethereum-format transaction in our `UncheckedExtrinsic` envelope
+// so substrate's transaction pool can ingest it.
+pub struct TransactionConverter<B>(PhantomData<B>);
+impl<B> Default for TransactionConverter<B> {
+	fn default() -> Self {
+		Self(PhantomData)
+	}
+}
+impl<B: sp_runtime::traits::Block>
+	fp_rpc::ConvertTransaction<<B as sp_runtime::traits::Block>::Extrinsic>
+	for TransactionConverter<B>
+{
+	fn convert_transaction(
+		&self,
+		transaction: pallet_ethereum::Transaction,
+	) -> <B as sp_runtime::traits::Block>::Extrinsic {
+		let extrinsic = UncheckedExtrinsic::new_bare(
+			pallet_ethereum::Call::<Runtime>::transact { transaction }.into(),
+		);
+		let encoded = codec::Encode::encode(&extrinsic);
+		codec::Decode::decode(&mut &encoded[..]).expect("Encoded extrinsic is always valid")
 	}
 }
 
@@ -255,4 +390,19 @@ mod runtime {
 
 	#[runtime::pallet_index(21)]
 	pub type Proxy = pallet_proxy;
+
+	#[runtime::pallet_index(22)]
+	pub type Ethereum = pallet_ethereum;
+
+	#[runtime::pallet_index(23)]
+	pub type EVM = pallet_evm;
+
+	#[runtime::pallet_index(24)]
+	pub type EVMChainId = pallet_evm_chain_id;
+
+	#[runtime::pallet_index(25)]
+	pub type BaseFee = pallet_base_fee;
+
+	#[runtime::pallet_index(26)]
+	pub type DynamicFee = pallet_dynamic_fee;
 }
