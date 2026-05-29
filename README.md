@@ -8,6 +8,17 @@ H160-native account model, and full Frontier EVM compatibility (`pallet-evm` +
 [polkadot-sdk](https://github.com/paritytech/polkadot-sdk) `stable2603` branch
 and [frontier](https://github.com/polkadot-evm/frontier) `stable2603`.
 
+## Tutorial
+
+This repository is a lesson-by-lesson tutorial: the chain is built up one
+capability at a time, and **each commit is a single, self-contained step**. The
+companion writeup in [`tutorial/`](tutorial/00-introduction.md) walks through
+every step — what it adds, the design decision behind it, and the alternatives
+not taken — starting from a bare AURA + GRANDPA node and ending with the full
+governed, H160-native, EVM-capable chain described above.
+
+Start at the [**introduction**](tutorial/00-introduction.md).
+
 ## Toolchain
 
 ```bash
